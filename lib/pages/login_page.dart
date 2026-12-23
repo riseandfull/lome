@@ -1,8 +1,8 @@
-import 'package:lome/services/cloudbase_service.dart';
+import 'dart:ui';
 import 'package:flutter/material.dart';
-import 'package:google_fonts/google_fonts.dart';
 import 'package:lome/services/auth_service.dart';
-import 'home_page.dart';
+import 'package:lome/pages/welcome_guide_page.dart';
+import 'package:lome/widgets/app_toast.dart';
 
 class LoginPage extends StatefulWidget {
   const LoginPage({super.key});
@@ -16,227 +16,269 @@ class _LoginPageState extends State<LoginPage> {
   final TextEditingController _codeController = TextEditingController();
   bool _codeSent = false;
   int _countdown = 0;
+  bool _isLoading = false;
+
+  bool get _canLogin =>
+      _phoneController.text.length == 11 &&
+      _codeController.text.length == 6 &&
+      !_isLoading;
+
+  bool get _canSendCode =>
+      _phoneController.text.length == 11 && !_codeSent && !_isLoading;
 
   void _startCountdown() {
     Future.delayed(const Duration(seconds: 1), () {
       if (_countdown > 0 && mounted) {
-        setState(() {
-          _countdown--;
-        });
+        setState(() => _countdown--);
         _startCountdown();
-      } else {
-        setState(() {
-          _codeSent = false;
-        });
+      } else if (mounted) {
+        setState(() => _codeSent = false);
       }
     });
   }
 
   void _sendCode() async {
-    if (_phoneController.text.length != 11) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('📝 写对手机号哦')),
-      );
-      return;
-    }
+    if (!_canSendCode) return;
 
-    setState(() {
-      _codeSent = true;
-      _countdown = 60;
-    });
-    _startCountdown();
+    setState(() => _isLoading = true);
 
-    final result = await CloudBaseService().callFunction('sendSms', {
-      'phone': _phoneController.text,
-    });
+    try {
+      await AuthService().sendCode(_phoneController.text.trim());
 
-    if (result['success'] == true) {
-      ScaffoldMessenger.of(context).showSnackBar(
-        const SnackBar(content: Text('💌 验证码已发送，快去查看')),
-      );
-    } else {
-      ScaffoldMessenger.of(context).showSnackBar(
-        SnackBar(content: Text('发送失败：${result['message']}')),
-      );
+      if (!mounted) return;
+
       setState(() {
-        _codeSent = false;
-        _countdown = 0;
+        _codeSent = true;
+        _countdown = 60;
+        _isLoading = false;
       });
+      _startCountdown();
+
+      AppToast.success(context, '验证码已发送，快去查看');
+    } catch (e) {
+      if (!mounted) return;
+      setState(() => _isLoading = false);
+      AppToast.error(context, '发送失败：$e');
     }
   }
 
- void _login() async {
-  if (_phoneController.text.length != 11) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('📝 写对手机号哦')),
-    );
-    return;
-  }
-  
-  if (_codeController.text.isEmpty) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      const SnackBar(content: Text('🔐 输入验证码吧')),
-    );
-    return;
-  }
-  
-  // 调用 AuthService 登录
-  final result = await AuthService().login(
-    _phoneController.text,
-    _codeController.text,
-  );
-  
-  print('登录结果: $result'); 
+  void _login() async {
+    if (!_canLogin) return;
 
-  if (result['success'] == true) {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('✨ 欢迎回来，${_phoneController.text} ✨')),
-    );
-    
-    // ⭐ 关键：跳转到主页
-    Navigator.pushReplacement(
-      context,
-      MaterialPageRoute(builder: (context) => const HomePage()),
-    );
-  } else {
-    ScaffoldMessenger.of(context).showSnackBar(
-      SnackBar(content: Text('登录失败：${result['message']}')),
-    );
+    setState(() => _isLoading = true);
+
+    try {
+      final user = await AuthService().login(
+        _phoneController.text.trim(),
+        _codeController.text.trim(),
+      );
+
+      if (!mounted) return;
+
+      AppToast.success(context, '欢迎回来，${user.nickname}');
+
+      Navigator.pushReplacement(
+        context,
+        MaterialPageRoute(builder: (context) => const WelcomeGuidePage()),
+      );
+    } catch (e) {
+      if (!mounted) return;
+      AppToast.error(context, '登录失败：$e');
+    } finally {
+      if (mounted) setState(() => _isLoading = false);
+    }
   }
-}
- 
+
   @override
   Widget build(BuildContext context) {
     return Scaffold(
-      backgroundColor: const Color(0xFFFDF7F0),
-      body: SafeArea(
-        child: SingleChildScrollView(
-          child: Padding(
+      body: Container(
+        width: double.infinity,
+        height: double.infinity,
+        decoration: const BoxDecoration(
+          image: DecorationImage(
+            image: AssetImage("assets/images/login_bg.png"),
+            fit: BoxFit.cover,
+          ),
+        ),
+        child: SafeArea(
+          child: SingleChildScrollView(
             padding: const EdgeInsets.all(28.0),
             child: Column(
               crossAxisAlignment: CrossAxisAlignment.start,
               children: [
-                const SizedBox(height: 60),
+                const SizedBox(height: 80),
                 Center(
                   child: Column(
                     children: [
-                      Container(
-                        padding: const EdgeInsets.all(20),
-                        decoration: BoxDecoration(
-                          color: Colors.white.withOpacity(0.6),
-                          shape: BoxShape.circle,
-                          boxShadow: [
-                            BoxShadow(
-                              color: Colors.pink.shade100,
-                              blurRadius: 30,
-                              spreadRadius: 5,
-                            ),
-                          ],
-                        ),
-                        child: Icon(
-                          Icons.favorite_outlined,
-                          size: 56,
-                          color: Colors.pink.shade300,
+                      Text(
+                        "Lome",
+                        style: TextStyle(
+                          fontSize: 90,
+                          fontWeight: FontWeight.w300,
+                          foreground:
+                              Paint()
+                                ..shader = const LinearGradient(
+                                  colors: [
+                                    Color(0xFFF9F290),
+                                    Color(0xFFFFE8E8),
+                                  ],
+                                ).createShader(
+                                  const Rect.fromLTWH(0, 0, 220, 100),
+                                ),
                         ),
                       ),
-                      const SizedBox(height: 20),
-                      Text(
-                        'Lome',
-                        style: GoogleFonts.dancingScript(
-                          fontSize: 52,
-                          fontWeight: FontWeight.bold,
-                          color: const Color(0xFF5D4E3C),
+                      const SizedBox(height: 10),
+                      const Text(
+                        "你和TA的专属空间",
+                        style: TextStyle(
+                          fontSize: 18,
+                          color: Color(0xFF888888),
                           letterSpacing: 2,
                         ),
                       ),
-                      const SizedBox(height: 8),
-                      Text(
-                        '你和TA的专属空间',
-                        style: TextStyle(
-                          fontSize: 14,
-                          color: Colors.grey.shade500,
-                          letterSpacing: 3,
-                        ),
-                      ),
                     ],
                   ),
                 ),
-                const SizedBox(height: 60),
-                _buildHandwritingField(
-                  controller: _phoneController,
-                  label: '手机号',
-                  icon: Icons.phone_outlined,
-                ),
-                const SizedBox(height: 24),
-                Row(
-                  crossAxisAlignment: CrossAxisAlignment.end,
-                  children: [
-                    Expanded(
-                      child: _buildHandwritingField(
-                        controller: _codeController,
-                        label: '验证码',
-                        icon: Icons.mail_outline,
+                const SizedBox(height: 80),
+
+                // ===== 毛玻璃卡片 =====
+                ClipRRect(
+                  borderRadius: BorderRadius.circular(36),
+                  child: BackdropFilter(
+                    filter: ImageFilter.blur(sigmaX: 5, sigmaY: 5),
+                    child: Container(
+                      padding: const EdgeInsets.all(24),
+                      decoration: BoxDecoration(
+                        color: Colors.white.withValues(alpha: 0.04),
+                        borderRadius: BorderRadius.circular(36),
+                        border: Border.all(
+                          color: Colors.white.withValues(alpha: 0.08),
+                          width: 1.5,
+                        ),
+                        boxShadow: [
+                          BoxShadow(
+                            color: Colors.black.withValues(alpha: 0.02),
+                            blurRadius: 30,
+                            spreadRadius: 10,
+                          ),
+                        ],
+                      ),
+                      child: Column(
+                        children: [
+                          _buildGlassInputField(
+                            controller: _phoneController,
+                            label: '手机号',
+                            icon: Icons.phone_outlined,
+                          ),
+                          const SizedBox(height: 16),
+                          Row(
+                            crossAxisAlignment: CrossAxisAlignment.end,
+                            children: [
+                              Expanded(
+                                child: _buildGlassInputField(
+                                  controller: _codeController,
+                                  label: '验证码',
+                                  icon: Icons.mail_outline,
+                                ),
+                              ),
+                              const SizedBox(width: 12),
+                              SizedBox(
+                                height: 52,
+                                child: ElevatedButton(
+                                  onPressed: _canSendCode ? _sendCode : null,
+                                  style: ElevatedButton.styleFrom(
+                                    backgroundColor: Colors.white.withValues(
+                                      alpha: 0.12,
+                                    ),
+                                    foregroundColor: Colors.white,
+                                    splashFactory: NoSplash.splashFactory,
+                                    elevation: 0,
+                                    shape: RoundedRectangleBorder(
+                                      borderRadius: BorderRadius.circular(32),
+                                      side: BorderSide(
+                                        color: Colors.white.withValues(
+                                          alpha: 0.20,
+                                        ),
+                                        width: 1.5,
+                                      ),
+                                    ),
+                                  ),
+                                  child:
+                                      _isLoading && !_codeSent
+                                          ? const SizedBox(
+                                            width: 20,
+                                            height: 20,
+                                            child: CircularProgressIndicator(
+                                              strokeWidth: 2,
+                                              color: Colors.white70,
+                                            ),
+                                          )
+                                          : Text(
+                                            _codeSent
+                                                ? '$_countdown s'
+                                                : '获取验证码',
+                                            style: const TextStyle(
+                                              color: Colors.white,
+                                              fontSize: 14,
+                                              letterSpacing: 1,
+                                            ),
+                                          ),
+                                ),
+                              ),
+                            ],
+                          ),
+                        ],
                       ),
                     ),
-                    const SizedBox(width: 16),
-                    SizedBox(
-                      height: 56,
-                      child: ElevatedButton(
-                        onPressed: _codeSent ? null : _sendCode,
-                        style: ElevatedButton.styleFrom(
-                          backgroundColor: Colors.transparent,
-                          elevation: 0,
-                          shape: RoundedRectangleBorder(
-                            side: BorderSide(color: Colors.pink.shade200, width: 1.5),
-                            borderRadius: BorderRadius.circular(30),
-                          ),
-                        ),
-                        child: Text(
-                          _codeSent ? '$_countdown 秒' : '获取验证码',
-                          style: GoogleFonts.caveat(
-                            fontSize: 16,
-                            color: Colors.pink.shade400,
-                            fontWeight: FontWeight.w500,
-                          ),
-                        ),
-                      ),
-                    ),
-                  ],
+                  ),
                 ),
-                const SizedBox(height: 48),
+
+                const SizedBox(height: 32),
+
+                // ===== 登录按钮（毛玻璃风格） =====
                 SizedBox(
                   width: double.infinity,
+                  height: 56,
                   child: ElevatedButton(
-                    onPressed: _login,
+                    onPressed: _canLogin ? _login : null,
                     style: ElevatedButton.styleFrom(
-                      backgroundColor: const Color(0xFFE8DCD0),
+                      backgroundColor:
+                          _canLogin
+                              ? Colors.white.withValues(alpha: 0.15)
+                              : Colors.white.withValues(alpha: 0.06),
+                      foregroundColor: Colors.white,
+                      splashFactory: NoSplash.splashFactory,
                       elevation: 0,
-                      padding: const EdgeInsets.symmetric(vertical: 16),
                       shape: RoundedRectangleBorder(
-                        borderRadius: BorderRadius.circular(40),
+                        borderRadius: BorderRadius.circular(32),
+                        side: BorderSide(
+                          color:
+                              _canLogin
+                                  ? Colors.white.withValues(alpha: 0.25)
+                                  : Colors.white.withValues(alpha: 0.10),
+                          width: 1.5,
+                        ),
                       ),
                     ),
-                    child: Text(
-                      '进入我们的世界 →',
-                      style: GoogleFonts.caveat(
-                        fontSize: 20,
-                        fontWeight: FontWeight.w500,
-                        color: const Color(0xFF5D4E3C),
-                      ),
-                    ),
-                  ),
-                ),
-                const SizedBox(height: 40),
-                Center(
-                  child: Row(
-                    mainAxisAlignment: MainAxisAlignment.center,
-                    children: [
-                      Icon(Icons.circle_outlined, size: 8, color: Colors.grey.shade300),
-                      const SizedBox(width: 8),
-                      Icon(Icons.favorite, size: 12, color: Colors.pink.shade100),
-                      const SizedBox(width: 8),
-                      Icon(Icons.circle_outlined, size: 8, color: Colors.grey.shade300),
-                    ],
+                    child:
+                        _isLoading && _codeSent
+                            ? const SizedBox(
+                              width: 24,
+                              height: 24,
+                              child: CircularProgressIndicator(
+                                strokeWidth: 2.5,
+                                color: Colors.white70,
+                              ),
+                            )
+                            : const Text(
+                              "进入我们的世界 →",
+                              style: TextStyle(
+                                fontSize: 18,
+                                color: Colors.white,
+                                letterSpacing: 2,
+                              ),
+                            ),
                   ),
                 ),
               ],
@@ -247,7 +289,7 @@ class _LoginPageState extends State<LoginPage> {
     );
   }
 
-  Widget _buildHandwritingField({
+  Widget _buildGlassInputField({
     required TextEditingController controller,
     required String label,
     required IconData icon,
@@ -257,41 +299,47 @@ class _LoginPageState extends State<LoginPage> {
       children: [
         Text(
           label,
-          style: GoogleFonts.caveat(
+          style: const TextStyle(
             fontSize: 14,
-            color: Colors.grey.shade500,
+            color: Colors.white70,
             letterSpacing: 1,
           ),
         ),
-        const SizedBox(height: 8),
-        Container(
-          decoration: BoxDecoration(
-            border: Border(
-              bottom: BorderSide(color: Colors.grey.shade300, width: 1.5),
-            ),
-          ),
-          child: Row(
-            children: [
-              Icon(icon, size: 20, color: Colors.grey.shade400),
-              const SizedBox(width: 12),
-              Expanded(
-                child: TextField(
-                  controller: controller,
-                  keyboardType: TextInputType.phone,
-                  style: GoogleFonts.caveat(
-                    fontSize: 18,
-                    color: const Color(0xFF5D4E3C),
-                  ),
-                  decoration: InputDecoration(
-                    border: OutlineInputBorder(borderSide: BorderSide.none),
-                    hintStyle: TextStyle(color: Colors.grey, fontSize: 14),
-                    isDense: true,
-                    contentPadding: EdgeInsets.symmetric(vertical: 12),
-                  ),
-                ),
+        const SizedBox(height: 6),
+        TextField(
+          controller: controller,
+          keyboardType: TextInputType.phone,
+          style: const TextStyle(fontSize: 16, color: Colors.white),
+          decoration: InputDecoration(
+            filled: true,
+            fillColor: Colors.white.withValues(alpha: 0.06),
+            border: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(32),
+              borderSide: BorderSide(
+                color: Colors.white.withValues(alpha: 0.12),
+                width: 1.5,
               ),
-            ],
+            ),
+            enabledBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(32),
+              borderSide: BorderSide(
+                color: Colors.white.withValues(alpha: 0.12),
+                width: 1.5,
+              ),
+            ),
+            focusedBorder: OutlineInputBorder(
+              borderRadius: BorderRadius.circular(32),
+              borderSide: BorderSide(
+                color: Colors.white.withValues(alpha: 0.35),
+                width: 1.5,
+              ),
+            ),
+            prefixIcon: Icon(icon, size: 20, color: Colors.white38),
+            isDense: true,
+            contentPadding: const EdgeInsets.symmetric(vertical: 14),
+            hintStyle: TextStyle(color: Colors.white30, fontSize: 14),
           ),
+          onChanged: (_) => setState(() {}),
         ),
       ],
     );

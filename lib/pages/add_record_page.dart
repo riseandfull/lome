@@ -1,0 +1,693 @@
+import 'package:flutter/material.dart';
+import 'package:image_picker/image_picker.dart';
+import 'dart:typed_data';
+import 'package:lome/services/api_service.dart';
+import 'package:lome/styles/app_text_styles.dart';
+import 'package:lome/widgets/app_button.dart';
+import 'package:lome/widgets/app_network_image.dart';
+import 'package:lome/widgets/glass_back_button.dart';
+import 'package:lome/widgets/home_scene_background.dart';
+
+class AddRecordPage extends StatefulWidget {
+  final DateTime selectedDate;
+  final Map<String, dynamic>? existingRecord;
+  const AddRecordPage({
+    super.key,
+    required this.selectedDate,
+    this.existingRecord,
+  });
+
+  @override
+  State<AddRecordPage> createState() => _AddRecordPageState();
+}
+
+class _AddRecordPageState extends State<AddRecordPage> {
+  final TextEditingController _titleController = TextEditingController();
+  final TextEditingController _contentController = TextEditingController();
+  final List<Uint8List> _imageBytes = [];
+  List<String> _existingImageUrls = [];
+  final int _maxImages = 4;
+  bool _isSaving = false;
+
+  int get _totalImages => _existingImageUrls.length + _imageBytes.length;
+
+  // ============ 日期格式化 ============
+  String _formatDate(DateTime date) {
+    final weekdays = ['日', '一', '二', '三', '四', '五', '六'];
+    return '${date.year}年${date.month.toString().padLeft(2, '0')}月${date.day.toString().padLeft(2, '0')}日·周${weekdays[date.weekday % 7]}';
+  }
+
+  String _formatDateKey(DateTime date) {
+    return '${date.year}-${date.month.toString().padLeft(2, '0')}-${date.day.toString().padLeft(2, '0')}';
+  }
+
+  @override
+  void initState() {
+    super.initState();
+    // 修复：使用 existingRecord
+    if (widget.existingRecord != null) {
+      _titleController.text = widget.existingRecord?['title'] ?? '';
+      _contentController.text = widget.existingRecord?['content'] ?? '';
+      _existingImageUrls =
+          (widget.existingRecord?['images'] as List? ?? [])
+              .map((e) => e.toString())
+              .where((e) => e.isNotEmpty)
+              .toList();
+    }
+  }
+
+  @override
+  void dispose() {
+    _titleController.dispose();
+    _contentController.dispose();
+    super.dispose();
+  }
+
+  // ============ 图片选择 ============
+  Future<void> _pickImage() async {
+    if (_totalImages >= _maxImages) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('最多只能添加4张图片'),
+          backgroundColor: Colors.orange,
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    final picker = ImagePicker();
+    final image = await picker.pickImage(source: ImageSource.gallery);
+
+    if (image != null) {
+      final bytes = await image.readAsBytes();
+      setState(() {
+        _imageBytes.add(bytes);
+      });
+    }
+  }
+
+  void _removeImage(int index) {
+    setState(() {
+      _imageBytes.removeAt(index);
+    });
+  }
+
+  void _removeExistingImage(int index) {
+    setState(() {
+      _existingImageUrls.removeAt(index);
+    });
+  }
+
+  void _showImagePreview(Uint8List bytes) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder:
+            (_) => Scaffold(
+              backgroundColor: Colors.black,
+              body: GestureDetector(
+                onTap: () => Navigator.pop(context),
+                child: Center(
+                  child: InteractiveViewer(
+                    minScale: 0.5,
+                    maxScale: 4.0,
+                    child: Image.memory(bytes, fit: BoxFit.contain),
+                  ),
+                ),
+              ),
+            ),
+      ),
+    );
+  }
+
+  void _showNetworkImagePreview(String url) {
+    Navigator.push(
+      context,
+      MaterialPageRoute(
+        builder:
+            (_) => Scaffold(
+              backgroundColor: Colors.black,
+              body: GestureDetector(
+                onTap: () => Navigator.pop(context),
+                child: Center(
+                  child: InteractiveViewer(
+                    minScale: 0.5,
+                    maxScale: 4.0,
+                    child: AppNetworkImage(
+                      url,
+                      fit: BoxFit.contain,
+                      errorBuilder: (ctx, error, stack) {
+                        return const Icon(
+                          Icons.broken_image,
+                          size: 80,
+                          color: Colors.grey,
+                        );
+                      },
+                    ),
+                  ),
+                ),
+              ),
+            ),
+      ),
+    );
+  }
+
+  // ============ 保存记录 ============
+  Future<void> _saveRecord() async {
+    final title = _titleController.text.trim();
+    final content = _contentController.text.trim();
+
+    if (title.isEmpty && content.isEmpty && _totalImages == 0) {
+      ScaffoldMessenger.of(context).showSnackBar(
+        const SnackBar(
+          content: Text('请至少填写一项内容'),
+          backgroundColor: Colors.orange,
+          duration: Duration(seconds: 2),
+        ),
+      );
+      return;
+    }
+
+    setState(() => _isSaving = true);
+
+    try {
+      final isEdit = widget.existingRecord != null;
+
+      // 待补充：如果有图片上传逻辑，把新选的图片上传后获得 URL，存入 imageUrls
+      // 目前暂定为空数组，防止报错
+      List<String> imageUrls = [];
+
+      final response = await ApiService.post(
+        isEdit ? '/api/v1/record/update' : '/api/v1/record/create',
+        body:
+            isEdit
+                ? {
+                  'recordId': widget.existingRecord?['recordId'],
+                  'title': title,
+                  'content': content,
+                  'images': [..._existingImageUrls, ...imageUrls],
+                }
+                : {
+                  'date': _formatDateKey(widget.selectedDate),
+                  'title': title,
+                  'content': content,
+                  'images': imageUrls,
+                  'mood': 'happy',
+                },
+      );
+
+      debugPrint('【记录】保存响应: $response');
+
+      if (response['code'] == 0) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(isEdit ? '记录已更新' : '记录已保存'),
+              backgroundColor: const Color(0xFFA8C9A8),
+              duration: const Duration(seconds: 2),
+            ),
+          );
+          Navigator.pop(context, true);
+        }
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(response['message'] ?? '保存失败，请重试'),
+              backgroundColor: Colors.orange,
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('【记录】保存异常: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('网络异常，请稍后再试'),
+            backgroundColor: Colors.red,
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
+  }
+
+  // ============ 取消记录（删除） ============
+  Future<void> _deleteRecord() async {
+    if (widget.existingRecord == null) {
+      Navigator.pop(context, false);
+      return;
+    }
+
+    setState(() => _isSaving = true);
+
+    try {
+      final response = await ApiService.post(
+        '/api/v1/record/delete',
+        body: {'recordId': widget.existingRecord?['recordId']},
+      );
+
+      debugPrint('【记录】删除响应: $response');
+
+      if (response['code'] == 0) {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            const SnackBar(
+              content: Text('已取消记录'),
+              backgroundColor: Color(0xFFA8C9A8),
+              duration: Duration(seconds: 2),
+            ),
+          );
+          Navigator.pop(context, true);
+        }
+      } else {
+        if (mounted) {
+          ScaffoldMessenger.of(context).showSnackBar(
+            SnackBar(
+              content: Text(response['message'] ?? '取消失败'),
+              backgroundColor: Colors.orange,
+              duration: const Duration(seconds: 2),
+            ),
+          );
+        }
+      }
+    } catch (e) {
+      debugPrint('【记录】删除异常: $e');
+      if (mounted) {
+        ScaffoldMessenger.of(context).showSnackBar(
+          const SnackBar(
+            content: Text('取消失败，请重试'),
+            backgroundColor: Colors.red,
+            duration: Duration(seconds: 2),
+          ),
+        );
+      }
+    } finally {
+      if (mounted) {
+        setState(() => _isSaving = false);
+      }
+    }
+  }
+
+  // ============ UI 构建 ============
+  @override
+  Widget build(BuildContext context) {
+    return Scaffold(
+      body: Stack(
+        children: [
+          // 背景：与主页场景共用的夜色背景层。
+          const HomeSceneBackground(),
+          SafeArea(
+            child: SingleChildScrollView(
+              padding: const EdgeInsets.symmetric(horizontal: 20, vertical: 12),
+              child: Column(
+                crossAxisAlignment: CrossAxisAlignment.start,
+                children: [
+                  // ===== 返回 + 标题栏 =====
+                  SizedBox(
+                    height: 60,
+                    child: Stack(
+                      children: [
+                        Align(
+                          alignment: Alignment.centerLeft,
+                          child: GlassBackButton(
+                            iconColor: Colors.white,
+                            onTap: () => Navigator.pop(context, false),
+                          ),
+                        ),
+                        Padding(
+                          padding: const EdgeInsets.symmetric(horizontal: 56),
+                          child: Center(
+                            child: Text(
+                              "记录",
+                              maxLines: 1,
+                              overflow: TextOverflow.ellipsis,
+                              textAlign: TextAlign.center,
+                              style: AppTextStyles.pageTitle,
+                            ),
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  // 旧版长条分隔移除，10px 并入留白（10 + 24 = 34），内容位置不变。
+                  const SizedBox(height: 34),
+
+                  // ===== 记录时间（显示选中日期） =====
+                  _buildInputCard(
+                    child: ListTile(
+                      contentPadding: const EdgeInsets.symmetric(
+                        horizontal: 16,
+                        vertical: 4,
+                      ),
+                      title: const Text(
+                        "记录时间",
+                        style: TextStyle(
+                          fontSize: 18,
+                          color: Color(0xff887882),
+                        ),
+                      ),
+                      subtitle: Text(
+                        _formatDate(widget.selectedDate),
+                        style: const TextStyle(
+                          fontSize: 17,
+                          color: Color(0xff887882),
+                        ),
+                      ),
+                      trailing: const Icon(
+                        Icons.keyboard_arrow_right,
+                        color: Color(0xff948892),
+                        size: 24,
+                      ),
+                      onTap: () {},
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // ===== 记录标题 =====
+                  _buildInputCard(
+                    child: TextField(
+                      controller: _titleController,
+                      style: const TextStyle(
+                        fontSize: 18,
+                        color: Color(0xff665862),
+                      ),
+                      decoration: const InputDecoration(
+                        contentPadding: EdgeInsets.symmetric(
+                          horizontal: 16,
+                          vertical: 14,
+                        ),
+                        border: InputBorder.none,
+                        hintText: "和TA一起做了什么（可留空）",
+                        hintStyle: TextStyle(
+                          fontSize: 17,
+                          color: Color(0xff948892),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // ===== 记录备注 =====
+                  _buildInputCard(
+                    child: Stack(
+                      children: [
+                        TextField(
+                          controller: _contentController,
+                          minLines: 12,
+                          maxLines: 15,
+                          style: const TextStyle(
+                            fontSize: 17,
+                            color: Color(0xff665862),
+                          ),
+                          decoration: const InputDecoration(
+                            contentPadding: EdgeInsets.symmetric(
+                              horizontal: 16,
+                              vertical: 14,
+                            ),
+                            border: InputBorder.none,
+                            hintText: "写下故事的细节……（可留空）",
+                            hintStyle: TextStyle(
+                              fontSize: 17,
+                              color: Color(0xff948892),
+                            ),
+                          ),
+                        ),
+                        Positioned(
+                          bottom: 10,
+                          right: 14,
+                          child: ValueListenableBuilder(
+                            valueListenable: _contentController,
+                            builder: (context, value, child) {
+                              final length = value.text.length;
+                              if (length == 0) return const SizedBox.shrink();
+                              return Text(
+                                '$length/500',
+                                style: const TextStyle(
+                                  color: Color(0xff998892),
+                                  fontSize: 16,
+                                ),
+                              );
+                            },
+                          ),
+                        ),
+                      ],
+                    ),
+                  ),
+                  const SizedBox(height: 16),
+
+                  // ===== 添加图片 =====
+                  _buildInputCard(
+                    child: Padding(
+                      padding: const EdgeInsets.all(16),
+                      child: Column(
+                        crossAxisAlignment: CrossAxisAlignment.start,
+                        children: [
+                          Row(
+                            mainAxisAlignment: MainAxisAlignment.spaceBetween,
+                            children: [
+                              const Text(
+                                "添加图片",
+                                style: TextStyle(
+                                  fontSize: 18,
+                                  color: Color(0xff887882),
+                                ),
+                              ),
+                              Text(
+                                '$_totalImages/$_maxImages',
+                                style: const TextStyle(
+                                  fontSize: 16,
+                                  color: Color(0xff998892),
+                                ),
+                              ),
+                            ],
+                          ),
+                          const SizedBox(height: 12),
+                          _buildImageList(),
+                        ],
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 32),
+
+                  // ===== 保存记录按钮（统一 AppButton 液态玻璃） =====
+                  AppButton(
+                    label: widget.existingRecord != null ? "保存修改" : "保存记录",
+                    expand: true,
+                    loading: _isSaving,
+                    onPressed: _isSaving ? null : _saveRecord,
+                  ),
+
+                  // ===== 取消记录按钮（仅编辑时显示） =====
+                  if (widget.existingRecord != null) ...[
+                    const SizedBox(height: 14),
+                    AppButton(
+                      label: "取消记录",
+                      expand: true,
+                      size: AppButtonSize.medium,
+                      variant: AppButtonVariant.danger,
+                      onPressed: _isSaving ? null : _deleteRecord,
+                    ),
+                  ],
+
+                  const SizedBox(height: 14),
+
+                  // ===== 返回 =====
+                  Center(
+                    child: GestureDetector(
+                      onTap: () => Navigator.pop(context, false),
+                      child: const Text(
+                        "返回",
+                        style: TextStyle(
+                          fontSize: 18,
+                          color: Color(0xffB4C8BB),
+                        ),
+                      ),
+                    ),
+                  ),
+                  const SizedBox(height: 30),
+                ],
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  // ============ 图片列表 ============
+  Widget _buildImageList() {
+    List<Widget> items = [];
+
+    for (int i = 0; i < _existingImageUrls.length; i++) {
+      items.add(_buildNetworkImageItem(_existingImageUrls[i], i));
+      items.add(const SizedBox(width: 10));
+    }
+
+    for (int i = 0; i < _imageBytes.length; i++) {
+      items.add(_buildImageItem(_imageBytes[i], i));
+      if (i < _imageBytes.length - 1) {
+        items.add(const SizedBox(width: 10));
+      }
+    }
+
+    if (_totalImages < _maxImages) {
+      if (_totalImages > 0) {
+        items.add(const SizedBox(width: 10));
+      }
+      items.add(_buildAddImageButton());
+    }
+
+    return Row(children: items);
+  }
+
+  Widget _buildNetworkImageItem(String url, int index) {
+    return GestureDetector(
+      onTap: () => _showNetworkImagePreview(url),
+      child: Stack(
+        children: [
+          Container(
+            width: 78,
+            height: 78,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.75),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xffdddddd), width: 1),
+            ),
+            child: ClipRRect(
+              borderRadius: BorderRadius.circular(11),
+              child: AppNetworkImage(
+                url,
+                fit: BoxFit.cover,
+                loadingBuilder: (ctx, child, progress) {
+                  if (progress == null) return child;
+                  return Container(
+                    color: const Color(0xffeeeeee),
+                    child: const Center(
+                      child: SizedBox(
+                        width: 18,
+                        height: 18,
+                        child: CircularProgressIndicator(strokeWidth: 2),
+                      ),
+                    ),
+                  );
+                },
+                errorBuilder: (ctx, error, stack) {
+                  return Container(
+                    color: const Color(0xffeeeeee),
+                    child: const Icon(
+                      Icons.broken_image,
+                      size: 24,
+                      color: Color(0xffcccccc),
+                    ),
+                  );
+                },
+              ),
+            ),
+          ),
+          Positioned(
+            top: 4,
+            right: 4,
+            child: GestureDetector(
+              onTap: () => _removeExistingImage(index),
+              child: Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(
+                  color: const Color(0xffcccccc),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.close, size: 14, color: Colors.white),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildImageItem(Uint8List bytes, int index) {
+    return GestureDetector(
+      onTap: () => _showImagePreview(bytes),
+      child: Stack(
+        children: [
+          Container(
+            width: 78,
+            height: 78,
+            decoration: BoxDecoration(
+              color: Colors.white.withValues(alpha: 0.75),
+              borderRadius: BorderRadius.circular(12),
+              border: Border.all(color: const Color(0xffdddddd), width: 1),
+              image: DecorationImage(
+                image: MemoryImage(bytes),
+                fit: BoxFit.cover,
+              ),
+            ),
+          ),
+          Positioned(
+            top: 4,
+            right: 4,
+            child: GestureDetector(
+              onTap: () => _removeImage(index),
+              child: Container(
+                width: 20,
+                height: 20,
+                decoration: BoxDecoration(
+                  color: const Color(0xffcccccc),
+                  borderRadius: BorderRadius.circular(10),
+                ),
+                child: const Icon(Icons.close, size: 14, color: Colors.white),
+              ),
+            ),
+          ),
+        ],
+      ),
+    );
+  }
+
+  Widget _buildAddImageButton() {
+    return GestureDetector(
+      onTap: _pickImage,
+      child: Container(
+        width: 78,
+        height: 78,
+        decoration: BoxDecoration(
+          color: Colors.white.withValues(alpha: 0.75),
+          borderRadius: BorderRadius.circular(12),
+          border: Border.all(color: const Color(0xffD0E2E8), width: 1),
+        ),
+        child: const Column(
+          mainAxisAlignment: MainAxisAlignment.center,
+          children: [
+            Icon(Icons.add, size: 28, color: Color(0xffB4D2D9)),
+            SizedBox(height: 2),
+            Text(
+              "添加",
+              style: TextStyle(fontSize: 14, color: Color(0xff94B8C0)),
+            ),
+          ],
+        ),
+      ),
+    );
+  }
+
+  // ============ 输入卡片 ============
+  Widget _buildInputCard({required Widget child}) {
+    return Container(
+      width: double.infinity,
+      decoration: BoxDecoration(
+        color: Colors.white.withValues(alpha: 0.82),
+        borderRadius: BorderRadius.circular(20),
+        boxShadow: const [BoxShadow(color: Colors.black12, blurRadius: 4)],
+      ),
+      child: child,
+    );
+  }
+}
